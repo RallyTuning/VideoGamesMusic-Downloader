@@ -170,10 +170,10 @@ Module Funzioni
                 IsValid = String.IsNullOrEmpty(Roota.Trim(New Char() {"\"c, "/"c})) = False
             End If
         Catch
-            isValid = False
+            IsValid = False
         End Try
 
-        Return isValid
+        Return IsValid
     End Function
 
     ''' <summary>
@@ -342,14 +342,182 @@ Module Funzioni
     ''' <summary>
     ''' Song class
     ''' </summary>
-    Friend Class Song
-        Friend Property Nome As String = String.Empty
-        Friend Property Link As String = String.Empty
+    Friend Class BranoInfo
+        Friend Property Titolo As String = String.Empty
+        Friend Property URL As String = String.Empty
 
-        Sub New(Nome As String, Link As String)
-            Me.Nome = Nome
-            Me.Link = Link
+        Sub New(Titolo As String, URL As String)
+            Me.Titolo = Titolo
+            Me.URL = URL
         End Sub
     End Class
+
+
+    ''' <summary>
+    ''' Extract the songs from a HTML table
+    ''' </summary>
+    ''' <param name="HtmlPagina">The HTML page containing the song table</param>
+    ''' <returns>A list of song information</returns>
+    Friend Function EstraiBraniDaTabella(HtmlPagina As String) As List(Of BranoInfo)
+        Dim Risultato As New List(Of BranoInfo)()
+        Dim UrlGiaVisti As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        If String.IsNullOrWhiteSpace(HtmlPagina) Then Return Risultato
+
+        Dim TabellaHtml As String = String.Empty
+
+        Dim MTabella As Match = Regex.Match(HtmlPagina, "<table\b[^>]*\bid\s*=\s*[""']?songlist[""']?[^>]*>([\s\S]*?)</table>", RegexOptions.IgnoreCase)
+        If MTabella.Success Then
+            TabellaHtml = MTabella.Groups(1).Value
+        Else
+            ' Fallback: Search for a table containing "Song Name" or audio file links
+            For Each M As Match In Regex.Matches(HtmlPagina, "<table\b[^>]*>([\s\S]*?)</table>", RegexOptions.IgnoreCase)
+                Dim Contenuto As String = M.Groups(1).Value
+                If Contenuto.IndexOf("Song Name", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+               Regex.IsMatch(Contenuto, "\.(mp3|ogg|oga|flac|wav|m4a|aac|wma|opus|aiff|aif|alac|mid|midi|webm|ac3|dts|ape|wv|mka)[""']", RegexOptions.IgnoreCase) Then
+                    TabellaHtml = Contenuto
+                    Exit For
+                End If
+            Next
+        End If
+
+        If String.IsNullOrWhiteSpace(TabellaHtml) Then Return Risultato
+
+        ' Extract individual <tr> rows
+        Dim RigheMatches As MatchCollection = Regex.Matches(TabellaHtml, "<tr\b[^>]*>([\s\S]*?)</tr>", RegexOptions.IgnoreCase)
+
+        For Each MRiga As Match In RigheMatches
+            Dim RigaHtml As String = MRiga.Groups(1).Value
+
+            ' Skip headers and footers (rows with <th>) or rows without links
+            If Regex.IsMatch(RigaHtml, "<th\b", RegexOptions.IgnoreCase) OrElse
+           RigaHtml.IndexOf("<a", StringComparison.OrdinalIgnoreCase) < 0 Then
+                Continue For
+            End If
+
+            ' Extract <td> cell + <a> tag
+            Dim CelleMatches As MatchCollection = Regex.Matches(RigaHtml, "<td\b([^>]*)>([\s\S]*?)</td>", RegexOptions.IgnoreCase)
+
+            Dim UrlScelto As String = String.Empty
+            Dim TitoloScelto As String = String.Empty
+            Dim PrimoUrlRiga As String = String.Empty
+
+            ' Helper list for the heuristic fallback: (Url, TestoPulito)
+            Dim Candidati As New List(Of KeyValuePair(Of String, String))()
+
+            For Each MCella As Match In CelleMatches
+                Dim AttrTd As String = MCella.Groups(1).Value
+                Dim ContenutoTd As String = MCella.Groups(2).Value
+
+                Dim MLink As Match = Regex.Match(ContenutoTd, "<a\b([^>]*)\bhref\s*=\s*[""']([^""']+)[""']([^>]*)>([\s\S]*?)</a>", RegexOptions.IgnoreCase)
+                If Not MLink.Success Then Continue For
+
+                Dim AttrLink As String = MLink.Groups(1).Value & " " & MLink.Groups(3).Value
+                Dim Href As String = System.Net.WebUtility.HtmlDecode(MLink.Groups(2).Value).Trim()
+                Dim TestoGrezzo As String = MLink.Groups(4).Value
+
+                ' Remove any inner tags (e.g., <b>, <span>, <i>) and decode HTML entities (&, ', etc.)
+                Dim TestoPulito As String = Regex.Replace(TestoGrezzo, "<[^>]+>", " ")
+                TestoPulito = System.Net.WebUtility.HtmlDecode(TestoPulito)
+                TestoPulito = Regex.Replace(TestoPulito, "\s+", " ").Trim()
+
+                If String.IsNullOrEmpty(PrimoUrlRiga) Then PrimoUrlRiga = Href
+                Candidati.Add(New KeyValuePair(Of String, String)(Href, TestoPulito))
+
+                ' Semantic class on <td> or <a> (e.g., "album-track-title" or "song-title")
+                If Regex.IsMatch(AttrTd & " " & AttrLink, "\bclass\s*=\s*[""'][^""']*(track-title|song-title)[^""']*[""']", RegexOptions.IgnoreCase) AndAlso
+               Not String.IsNullOrWhiteSpace(TestoPulito) Then
+                    UrlScelto = Href
+                    TitoloScelto = TestoPulito
+                    Exit For
+                End If
+            Next
+
+            ' Fallback if CSS classes change: Heuristic filter on row texts
+            If String.IsNullOrEmpty(UrlScelto) Then
+                For Each Cand As KeyValuePair(Of String, String) In Candidati
+                    Dim T As String = Cand.Value
+                    If String.IsNullOrWhiteSpace(T) Then Continue For
+
+                    ' Discard durations (e.g., "1:25", "1:02:30")
+                    If Regex.IsMatch(T, "^\d+:\d{2}(:\d{2})?$") Then Continue For
+                    ' Discard file sizes (e.g., "0.65 MB", "420 KB")
+                    If Regex.IsMatch(T, "^\d+([.,]\d+)?\s*(B|KB|MB|GB)$", RegexOptions.IgnoreCase) Then Continue For
+                    ' Discard Material icon names (e.g., "get_app", "playlist_add")
+                    If Regex.IsMatch(T, "^(get_app|playlist_add|play_arrow|download)$", RegexOptions.IgnoreCase) Then Continue For
+
+                    UrlScelto = Cand.Key
+                    TitoloScelto = T
+                    Exit For
+                Next
+            End If
+
+            ' Last-resort fallback: Extract the title from the filename in the URL
+            If String.IsNullOrEmpty(UrlScelto) AndAlso Not String.IsNullOrEmpty(PrimoUrlRiga) Then
+                UrlScelto = PrimoUrlRiga
+                Dim NomeFileUrl As String = Uri.UnescapeDataString(PrimoUrlRiga.Split("/"c).Last())
+                TitoloScelto = IO.Path.GetFileNameWithoutExtension(NomeFileUrl)
+            End If
+
+            If Not String.IsNullOrEmpty(UrlScelto) AndAlso Not UrlGiaVisti.Contains(UrlScelto) Then
+                UrlGiaVisti.Add(UrlScelto)
+                Risultato.Add(New BranoInfo(TitoloScelto, UrlScelto))
+            End If
+        Next
+
+        Return Risultato
+    End Function
+
+
+    ''' <summary>
+    ''' Extract the images from a HTML page containing album images
+    ''' </summary>
+    ''' <param name="HtmlPagina">The HTML page containing album images </param>
+    ''' <returns>A list of image URLs</returns>
+    Friend Function EstraiImmaginiAlbum(HtmlPagina As String) As List(Of String)
+        Dim Risultato As New List(Of String)()
+        Dim UrlGiaVisti As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+        If String.IsNullOrWhiteSpace(HtmlPagina) Then Return Risultato
+
+        ' Regex to match common image extensions
+        Dim PatternEstensioniImg As String = "\.(jpg|jpeg|png|webp|gif|bmp|tiff|tif|svg|avif|heic|heif|ico)(?:[\?#]|$)"
+
+        ' Isolate each <div class="...albumImage..."> block without crossing into subsequent divs/tables
+        Dim DivMatches As MatchCollection = Regex.Matches(HtmlPagina, "<div\b[^>]*\bclass\s*=\s*[""'][^""']*\balbumImage\b[^""']*[""'][^>]*>([\s\S]*?)(?:</div>|(?=<div\b))", RegexOptions.IgnoreCase)
+
+        For Each MDiv As Match In DivMatches
+            Dim ContenutoDiv As String = MDiv.Groups(1).Value
+            Dim UrlImmagine As String = String.Empty
+
+            ' Full-size image inside <a href="...">
+            Dim MLink As Match = Regex.Match(ContenutoDiv, "<a\b[^>]*\bhref\s*=\s*[""']([^""']+)[""'][^>]*>", RegexOptions.IgnoreCase)
+            If MLink.Success Then
+                Dim Href As String = System.Net.WebUtility.HtmlDecode(MLink.Groups(1).Value).Trim()
+                If Regex.IsMatch(Href, PatternEstensioniImg, RegexOptions.IgnoreCase) Then
+                    UrlImmagine = Href
+                End If
+            End If
+
+            ' Fallback: Direct image inside <img src="..."> if <a> is missing or invalid
+            If String.IsNullOrEmpty(UrlImmagine) Then
+                Dim MImg As Match = Regex.Match(ContenutoDiv, "<img\b[^>]*\bsrc\s*=\s*[""']([^""']+)[""'][^>]*>", RegexOptions.IgnoreCase)
+                If MImg.Success Then
+                    Dim Src As String = System.Net.WebUtility.HtmlDecode(MImg.Groups(1).Value).Trim()
+                    If Regex.IsMatch(Src, PatternEstensioniImg, RegexOptions.IgnoreCase) Then
+                        UrlImmagine = Src
+                    End If
+                End If
+            End If
+
+            ' Add unique image URLs only
+            If Not String.IsNullOrEmpty(UrlImmagine) AndAlso Not UrlGiaVisti.Contains(UrlImmagine) Then
+                UrlGiaVisti.Add(UrlImmagine)
+                Risultato.Add(UrlImmagine)
+            End If
+        Next
+
+        Return Risultato
+    End Function
 
 End Module

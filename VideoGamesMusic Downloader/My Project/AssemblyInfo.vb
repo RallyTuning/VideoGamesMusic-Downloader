@@ -12,7 +12,7 @@ Imports System.Runtime.InteropServices
 <Assembly: AssemblyDescription("Download soundtracks from https://downloads.khinsider.com")>
 <Assembly: AssemblyCompany("Disactive Softworks")>
 <Assembly: AssemblyProduct("VideoGamesMusic Downloader")>
-<Assembly: AssemblyCopyright("Copyright © Gianluigi Capozzoli 2022")>
+<Assembly: AssemblyCopyright("Copyright © Gianluigi Capozzoli 2022-2026")>
 <Assembly: AssemblyTrademark("Disactive Softworks")>
 
 <Assembly: ComVisible(True)>
@@ -31,5 +31,5 @@ Imports System.Runtime.InteropServices
 ' usando l'asterisco '*' come illustrato di seguito:
 ' <Assembly: AssemblyVersion("1.0.*")>
 
-<Assembly: AssemblyVersion("8.2026.7.20")>
-<Assembly: AssemblyFileVersion("8.2026.7.20")>
+<Assembly: AssemblyVersion("9.2026.12.12")>
+<Assembly: AssemblyFileVersion("9.2026.12.12")>

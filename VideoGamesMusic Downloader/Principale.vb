@@ -106,7 +106,7 @@ Public Class Principale
                                          "Thanks them for the songs and me for the automation :P",
                                          "MIT License
 
-Copyright (c) 2024 Gianluigi Capozzoli
+Copyright (c) 2022-" & Year(DateTime.Now) & " Gianluigi Capozzoli
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the 'Software'), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -159,7 +159,6 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                                    Exit Sub
                                End If
 
-                               'EchoTopic
                                Dim Corpo As String = Regex.Match(HTMLRicerca, "table.*?albumList([\s\S]*?)<\/table>").Value
                                Dim RowLst As MatchCollection = Regex.Matches(Corpo, "<tr>([\s\S]*?)<\/tr>")
 
@@ -168,7 +167,6 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
                                Lbl_Risultati.InvocaMetodoSicuro(Sub() Lbl_Risultati.Text = "Search results (" & RowLst.Count - 1 & ")")
 
-                               'For Each Ris As Match In Regex.Matches(Corpo, "<td.*?albumIcon.*?img src.*?""(?<IMMAGINE>[\s\S]*?)"">|<a href=""(?<LINK>[\s\S]*?)"">(?<NOME>[\s\S]*?)<\/a>")
                                For M As Integer = 1 To RowLst.Count - 1
                                    Dim RawImg As String = Regex.Match(RowLst(M).Value, "<td.*?albumIcon.*?img src.*?""([\s\S]*?)""").Groups(1).Value.Trim
                                    Dim RawLink As String = Regex.Match(RowLst(M).Value, "<td.*?albumIcon.*?a href.*?""([\s\S]*?)""").Groups(1).Value.Trim
@@ -206,7 +204,6 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                                For S As Integer = 0 To Lsv_Risultati.InvocaFunzioneSicuro(Function() Lsv_Risultati.CheckedItems.Count - 1)
 
                                    Dim CreaUnaVariabileLocaleMah As Integer = S
-                                   'Dim SelItem As KeyValuePair(Of String, String) = Nothing ' CLB_Risultati.CheckedItems(S)
                                    Dim SelItem As ListViewItem = Lsv_Risultati.InvocaFunzioneSicuro(Function() Lsv_Risultati.CheckedItems(CreaUnaVariabileLocaleMah))
 
                                    Lbl_Album.InvocaMetodoSicuro(Sub() Lbl_Album.Text =
@@ -219,56 +216,71 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                                        Exit Sub
                                    End If
 
-                                   Dim AlbumImages As MatchCollection = Regex.Matches(HTMLPagina, "<div.*?albumImage.*?a href.*?""([\s\S]*?)""", RegexOptions.Singleline)
+                                   Dim AlbumImages As List(Of String) = EstraiImmaginiAlbum(HTMLPagina)
 
                                    Dim Tabella As String = Regex.Matches(HTMLPagina, "table.*?songlist.*?>([\s\S]*?)<\/table>")(0).Value
 
-                                   Dim SongMatches As MatchCollection = Regex.Matches(Tabella, "row""><a href=""(?<LINK>[\s\S]*?)"">(?<NOME>[\s\S]*?)<\/a>")
-
+                                   Dim BraniTrovati As List(Of BranoInfo) = EstraiBraniDaTabella(HTMLPagina)
                                    Dim ClearPath As String = SalvaIn
 
-                                   Pb_Canzone.InvocaMetodoSicuro(Sub() Pb_Canzone.Maximum = SongMatches.Count)
+                                   Pb_Canzone.InvocaMetodoSicuro(Sub() Pb_Canzone.Maximum = BraniTrovati.Count)
 
-                                   For M As Integer = 0 To SongMatches.Count - 1
+                                   For M As Integer = 0 To BraniTrovati.Count - 1
 
                                        Dim CreaUnaVariabileLocaleMahIlRitorno As Integer = M
-                                       Dim Ris As Match = SongMatches(M)
+                                       Dim BranoCorrente As BranoInfo = BraniTrovati(M)
 
-                                       Dim HTMLSong As String = OttieniHTML(SitoBase & Ris.Groups(1).Value)
+                                       ' Deal with both (/game-soundtracks/...) and absolute URL (https://...)
+                                       Dim urlPaginaCanzone As String = If(BranoCorrente.URL.StartsWith("http", StringComparison.OrdinalIgnoreCase),
+                                            BranoCorrente.URL,
+                                            SitoBase.TrimEnd("/"c) & "/" & BranoCorrente.URL.TrimStart("/"c))
+
+                                       Dim HTMLSong As String = OttieniHTML(urlPaginaCanzone)
 
                                        If String.IsNullOrWhiteSpace(HTMLSong) Then
                                            MessageBox.Show("Unable to get informations", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Exclamation)
                                            Exit Sub
                                        End If
 
-                                       Dim AlbumName As String = Regex.Match(HTMLSong, "Album name.*?>([\s\S]*?)<").Groups(1).Value
-                                       If String.IsNullOrWhiteSpace(AlbumName) Then AlbumName = "Unknown album"
+                                       Dim AlbumName As String = Regex.Match(HTMLSong, "Album name.*?>([\s\S]*?)<", RegexOptions.IgnoreCase).Groups(1).Value
+                                       AlbumName = System.Net.WebUtility.HtmlDecode(AlbumName).Trim()
+                                       If String.IsNullOrWhiteSpace(AlbumName) Then
+                                           AlbumName = If(Not String.IsNullOrWhiteSpace(SelItem.Text), SelItem.Text.Trim(), "Unknown album")
+                                       End If
 
-                                       ClearPath = SalvaIn & "\" & AlbumName.RimuoviIllegal("_")
+                                       ClearPath = Path.Combine(SalvaIn, AlbumName.RimuoviIllegal("_"))
 
-                                       Dim SongLinks As MatchCollection = Regex.Matches(HTMLSong, "<p>.*?href.*?""([\s\S]*?)"".*?songDownloadLink")
+                                       Dim SongLinks = Regex.Matches(HTMLSong, "<a\b[^>]*\bhref\s*=\s*[""']([^""']+\.(?:mp3|ogg|flac|m4a|wav))[""'][^>]*>", RegexOptions.IgnoreCase)
 
-                                       'Estensione
                                        For Each SongMatch As Match In SongLinks
-                                           Dim SongName As String = Regex.Match(HTMLSong, "Song name.*?>([\s\S]*?)<").Groups(1).Value
-                                           If String.IsNullOrWhiteSpace(SongName) Then SongName = "Unknown title"
+                                           Dim urlFileAudio As String = System.Net.WebUtility.HtmlDecode(SongMatch.Groups(1).Value).Trim()
 
-                                           Dim sTemp As String = SongMatch.Groups(1).Value.Split("."c).Last
-                                           If Not SongName.EndsWith(sTemp) Then SongName &= "." & sTemp
+                                           Dim SongName As String = Regex.Match(HTMLSong, "Song name.*?>([\s\S]*?)<", RegexOptions.IgnoreCase).Groups(1).Value
+                                           SongName = System.Net.WebUtility.HtmlDecode(SongName).Trim()
 
-                                           If (Not SongName.EndsWith(".mp3") And Not Chk_IncludeAll.Checked) Then Continue For
+                                           If String.IsNullOrWhiteSpace(SongName) Then
+                                               SongName = If(Not String.IsNullOrWhiteSpace(BranoCorrente.Titolo), BranoCorrente.Titolo, "Unknown title")
+                                           End If
+
+                                           Dim sTemp As String = urlFileAudio.Split("."c).Last()
+                                           If Not SongName.EndsWith("." & sTemp, StringComparison.OrdinalIgnoreCase) Then
+                                               SongName &= "." & sTemp
+                                           End If
+
+                                           If (Not SongName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) AndAlso Not Chk_IncludeAll.Checked) Then
+                                               Continue For
+                                           End If
 
                                            Lbl_Canzone.InvocaMetodoSicuro(Sub() Lbl_Canzone.Text =
-                                                                          String.Format("[{0} / {1}] {2}", CreaUnaVariabileLocaleMahIlRitorno + 1, SongMatches.Count, SongName))
+                                           String.Format("[{0} / {1}] {2}", CreaUnaVariabileLocaleMahIlRitorno + 1, BraniTrovati.Count, SongName))
 
                                            If Not IO.Directory.Exists(ClearPath) Then Directory.CreateDirectory(ClearPath)
 
                                            Dim ClearSongName As String = SongName.RimuoviIllegal("_")
 
-                                           ' Controllo se il file già esiste
                                            ClearSongName = UniqueFile(New FileInfo(Path.Combine(ClearPath, $"{CreaUnaVariabileLocaleMahIlRitorno + 1}. {ClearSongName}")))
 
-                                           AvviaDownload(SongMatch.Groups(1).Value, ClearSongName).Wait()
+                                           AvviaDownload(urlFileAudio, ClearSongName).Wait()
                                        Next
 
 
@@ -276,14 +288,25 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                                    Next
 
 
-                                   'Download delle cover
-                                   Try
-                                       For Each Immagine As Match In AlbumImages
-                                           AvviaDownload(Immagine.Groups(1).Value, $"{ClearPath}\{Immagine.Groups(1).Value.Split("/").Last}").Wait()
-                                       Next
-                                   Catch ex As Exception
-                                       MessageBox.Show(ex.Message, "Error download images", MessageBoxButtons.OK, MessageBoxIcon.Error)
-                                   End Try
+                                   'Download cover
+                                   If AlbumImages.Count > 0 Then
+                                       Try
+                                           If Not IO.Directory.Exists(ClearPath) Then Directory.CreateDirectory(ClearPath)
+
+                                           For Each UrlImmagine As String In AlbumImages
+                                               ' Extract clean filename (strip query string, decode %20/%C3%97, sanitize invalid chars)
+                                               Dim NomeFileGrezzo As String = UrlImmagine.Split("?"c)(0).Split("/"c).Last()
+                                               Dim NomeFilePulito As String = Uri.UnescapeDataString(NomeFileGrezzo).RimuoviIllegal("_")
+
+                                               If String.IsNullOrWhiteSpace(NomeFilePulito) Then NomeFilePulito = "cover.jpg"
+
+                                               Dim PercorsoCompleto As String = UniqueFile(New FileInfo(Path.Combine(ClearPath, NomeFilePulito)))
+                                               AvviaDownload(UrlImmagine, PercorsoCompleto).Wait()
+                                           Next
+                                       Catch Ex As Exception
+                                           MessageBox.Show(Ex.Message, "Error download images", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                                       End Try
+                                   End If
 
 
                                    Pb_Album.InvocaMetodoSicuro(Sub() Pb_Album.Value = CreaUnaVariabileLocaleMah + 1)
@@ -291,7 +314,7 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
                                MessageBox.Show("All done!", "Info", MessageBoxButtons.OK, MessageBoxIcon.Information)
 
-                               'Qua perchè nel finally li cancella anche se da' errore, e non va bene... devi vedere dove si è fermato
+                               'Here not in the Finally because I want to see the last status before clearing it
                                Lbl_Download.InvocaMetodoSicuro(Sub() Lbl_Album.Text = String.Empty)
                                Lbl_Canzone.InvocaMetodoSicuro(Sub() Lbl_Canzone.Text = String.Empty)
                                Lbl_Download.InvocaMetodoSicuro(Sub() Lbl_Download.Text = String.Empty)
